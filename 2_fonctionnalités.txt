@@ -1,0 +1,3 @@
+*Barre de recherche : L'utilisateur peut effectuer un recherche par nom dans la liste des clients affichée dans chaque room.
+
+*Filtrage : l'utilisateur peut effectuer un filtrage c'est a dire un trie par nom ou trie par date récente dans la liste des clients affichée dans chaque room.
