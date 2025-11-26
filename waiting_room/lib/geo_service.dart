@@ -77,5 +77,14 @@ class GeoService {
         (dLat * dLat + dLon * dLon);
     return result;
   }
+
+  Stream<Position> positionStream() {
+    return Geolocator.getPositionStream(
+      locationSettings: const LocationSettings(
+        accuracy: LocationAccuracy.high,
+        distanceFilter: 10,
+      ),
+    );
+  }
 }
 

@@ -69,9 +69,28 @@ class _RoomListScreenState extends State<RoomListScreen> {
   void _addClient(String name) async {
     final queueProvider = context.read<QueueProvider>();
     await queueProvider.addClientToNearestRoom(name);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Client $name ajouté à la salle d\'attente la plus proche')),
-    );
+    final selfId = queueProvider.selfClientId;
+    final selfRoomId = queueProvider.selfRoomId;
+    String roomName = 'Salle';
+    final rooms = queueProvider.rooms;
+    for (final r in rooms) {
+      if (r['id']?.toString() == selfRoomId) {
+        roomName = r['name']?.toString() ?? roomName;
+        break;
+      }
+    }
+    int position = -1;
+    final clients = queueProvider.clients;
+    for (int i = 0; i < clients.length; i++) {
+      if (clients[i]['id']?.toString() == selfId) {
+        position = i + 1;
+        break;
+      }
+    }
+    final text = position > 0
+        ? 'Vous êtes inscrit dans: $roomName, position $position'
+        : 'Inscription effectuée dans: $roomName';
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
   @override
@@ -80,6 +99,39 @@ class _RoomListScreenState extends State<RoomListScreen> {
       appBar: AppBar(
         title: const Text('Waiting Rooms'),
         backgroundColor: Theme.of(context).colorScheme.inversePrimary,
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.my_location),
+            tooltip: 'Trouver ma salle',
+            onPressed: () {
+              final qp = context.read<QueueProvider>();
+              final roomId = qp.selfRoomId;
+              if (roomId == null || roomId.isEmpty) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Aucune inscription récente trouvée')),
+                );
+                return;
+              }
+              final rooms = qp.rooms;
+              String roomName = 'Ma salle';
+              for (final r in rooms) {
+                if (r['id']?.toString() == roomId) {
+                  roomName = r['name']?.toString() ?? roomName;
+                  break;
+                }
+              }
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (context) => WaitingRoomScreen(
+                    roomId: roomId,
+                    roomName: roomName,
+                  ),
+                ),
+              );
+            },
+          ),
+        ],
       ),
       body: Column(
         children: [

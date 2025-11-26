@@ -3,6 +3,10 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'queue_provider.dart';
 import 'connectivity_service.dart';
+import 'qr_scanner_screen.dart';
+import 'package:qr_flutter/qr_flutter.dart';
+import 'dart:convert';
+import 'dart:async';
 
 /// Widget to display offline status banner
 class OfflineBanner extends StatelessWidget {
@@ -51,6 +55,11 @@ class _WaitingRoomScreenState extends State<WaitingRoomScreen> {
   int _currentOffset = 0;
   static const int _pageSize = 20;
   bool _isLoadingMore = false;
+  final GlobalKey _selfTileKey = GlobalKey();
+  bool _didEnsureSelfVisible = false;
+  bool _didShowArrivalSnack = false;
+  String? _qrDialogOpenForClientId;
+  Timer? _qrPollTimer;
 
   @override
   void initState() {
@@ -60,6 +69,7 @@ class _WaitingRoomScreenState extends State<WaitingRoomScreen> {
       final queueProvider = context.read<QueueProvider>();
       queueProvider.fetchClientsForRoom(widget.roomId, limit: _pageSize);
       queueProvider.subscribeToRoom(widget.roomId);
+      queueProvider.subscribeToRoomBroadcast(widget.roomId);
     });
 
     _scrollController.addListener(_onScroll);
@@ -96,6 +106,7 @@ class _WaitingRoomScreenState extends State<WaitingRoomScreen> {
     _nameController.dispose();
     _searchController.dispose();
     _scrollController.dispose();
+    _qrPollTimer?.cancel();
     super.dispose();
   }
 
@@ -146,6 +157,18 @@ class _WaitingRoomScreenState extends State<WaitingRoomScreen> {
         title: Text(widget.roomName),
         backgroundColor: Theme.of(context).colorScheme.inversePrimary,
         actions: [
+          IconButton(
+            icon: const Icon(Icons.qr_code_scanner),
+            onPressed: () async {
+              await Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (context) => const QRScannerScreen(),
+                ),
+              );
+              await context.read<QueueProvider>().fetchClientsForRoom(widget.roomId, limit: _pageSize);
+            },
+          ),
           PopupMenuButton<String>(
             icon: const Icon(Icons.sort),
             onSelected: (value) {
@@ -196,6 +219,22 @@ class _WaitingRoomScreenState extends State<WaitingRoomScreen> {
             child: Consumer<QueueProvider>(
               builder: (context, queueProvider, child) {
                 final clients = queueProvider.clients;
+                final msg = queueProvider.lastRemovalMessage;
+                if (msg != null) {
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+                      final removedId = queueProvider.lastRemovalId;
+                      queueProvider.consumeLastRemovalMessage();
+                      if (_qrDialogOpenForClientId != null && removedId == _qrDialogOpenForClientId) {
+                        Navigator.of(context, rootNavigator: true).pop();
+                        _qrPollTimer?.cancel();
+                        _qrPollTimer = null;
+                        _qrDialogOpenForClientId = null;
+                      }
+                    }
+                  });
+                }
 
                 if (clients.isEmpty) {
                   return const Center(
@@ -234,14 +273,36 @@ class _WaitingRoomScreenState extends State<WaitingRoomScreen> {
 
                     final client = clients[index];
                     final clientName = client['name'] as String;
-                    final clientId = client['id'] as String?;
+                    final clientId = client['id']?.toString();
                     final isLocal = client['is_local'] == true;
                     final position = index + 1;
+                    final isSelf = clientId != null && clientId == context.read<QueueProvider>().selfClientId;
+
+                    if (!_didEnsureSelfVisible && isSelf) {
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        if (_selfTileKey.currentContext != null) {
+                          Scrollable.ensureVisible(_selfTileKey.currentContext!, duration: const Duration(milliseconds: 400));
+                          _didEnsureSelfVisible = true;
+                        }
+                      });
+                    }
+
+                    if (isSelf && context.read<QueueProvider>().selfArrived && !_didShowArrivalSnack) {
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Vous êtes arrivé près de la salle')),
+                          );
+                          _didShowArrivalSnack = true;
+                        }
+                      });
+                    }
 
                     return Card(
                       margin: const EdgeInsets.symmetric(vertical: 4, horizontal: 0),
                       elevation: 1,
                       child: ListTile(
+                        key: isSelf ? _selfTileKey : null,
                         leading: CircleAvatar(
                           backgroundColor: isLocal
                               ? Colors.orange
@@ -258,53 +319,80 @@ class _WaitingRoomScreenState extends State<WaitingRoomScreen> {
                           clientName,
                           style: const TextStyle(fontWeight: FontWeight.w500),
                         ),
-                        subtitle: isLocal
-                            ? const Text(
-                          'Pending sync...',
-                          style: TextStyle(
-                            color: Colors.orange,
-                            fontSize: 12,
-                          ),
-                        )
-                            : null,
-                        trailing: clientId != null
-                            ? IconButton(
-                          icon: const Icon(Icons.delete, color: Colors.red),
-                          onPressed: () {
-                            showDialog(
-                              context: context,
-                              builder: (context) => AlertDialog(
-                                title: const Text('Remove Client'),
-                                content: Text('Remove $clientName from the queue?'),
-                                actions: [
-                                  TextButton(
-                                    onPressed: () => Navigator.pop(context),
-                                    child: const Text('Cancel'),
-                                  ),
-                                  ElevatedButton(
-                                    onPressed: () async {
-                                      await context.read<QueueProvider>().removeClient(clientId);
-                                      await context
-                                          .read<QueueProvider>()
-                                          .fetchClientsForRoom(widget.roomId, limit: _pageSize);
-                                      if (context.mounted) {
-                                        Navigator.pop(context);
-                                        ScaffoldMessenger.of(context).showSnackBar(
-                                          SnackBar(content: Text('$clientName supprimé.')),
-                                        );
-                                      }
-                                    },
-                                    style: ElevatedButton.styleFrom(
-                                      backgroundColor: Colors.red,
-                                    ),
-                                    child: const Text('Remove'),
-                                  ),
-                                ],
+                        subtitle: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (isLocal)
+                              const Text(
+                                'Pending sync...',
+                                style: TextStyle(
+                                  color: Colors.orange,
+                                  fontSize: 12,
+                                ),
                               ),
-                            );
-                          },
-                        )
-                            : null,
+                            if (isSelf)
+                              Consumer<QueueProvider>(
+                                builder: (context, qp, _) {
+                                  return Text(
+                                    qp.selfArrived ? 'Arrivé' : 'En route',
+                                    style: TextStyle(
+                                      color: qp.selfArrived ? Colors.green : Colors.blue,
+                                      fontSize: 12,
+                                    ),
+                                  );
+                                },
+                              ),
+                          ],
+                        ),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (isSelf && clientId != null)
+                              IconButton(
+                                icon: const Icon(Icons.qr_code),
+                                onPressed: () {
+                                  _showQRDialog(clientId, widget.roomId, clientName);
+                                },
+                              ),
+                            if (clientId != null)
+                              IconButton(
+                                icon: const Icon(Icons.delete, color: Colors.red),
+                                onPressed: () {
+                                  showDialog(
+                                    context: context,
+                                    builder: (context) => AlertDialog(
+                                      title: const Text('Remove Client'),
+                                      content: Text('Remove $clientName from the queue?'),
+                                      actions: [
+                                        TextButton(
+                                          onPressed: () => Navigator.pop(context),
+                                          child: const Text('Cancel'),
+                                        ),
+                                        ElevatedButton(
+                                          onPressed: () async {
+                                            await context.read<QueueProvider>().removeClient(clientId);
+                                            await context
+                                                .read<QueueProvider>()
+                                                .fetchClientsForRoom(widget.roomId, limit: _pageSize);
+                                            if (context.mounted) {
+                                              Navigator.pop(context);
+                                              ScaffoldMessenger.of(context).showSnackBar(
+                                                SnackBar(content: Text('$clientName supprimé.')),
+                                              );
+                                            }
+                                          },
+                                          style: ElevatedButton.styleFrom(
+                                            backgroundColor: Colors.red,
+                                          ),
+                                          child: const Text('Remove'),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                },
+                              ),
+                          ],
+                        ),
                       ),
                     );
                   },
@@ -315,6 +403,51 @@ class _WaitingRoomScreenState extends State<WaitingRoomScreen> {
         ],
       ),
 
+    );
+  }
+
+  void _showQRDialog(String clientId, String roomId, String name) {
+    _qrDialogOpenForClientId = clientId;
+    _qrPollTimer?.cancel();
+    _qrPollTimer = Timer.periodic(const Duration(seconds: 2), (t) async {
+      final exists = await context.read<QueueProvider>().clientExists(clientId);
+      if (!exists) {
+        if (mounted) {
+          Navigator.of(context, rootNavigator: true).pop();
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$name supprimé')));
+          await context.read<QueueProvider>().fetchClientsForRoom(roomId, limit: _pageSize);
+        }
+        t.cancel();
+        _qrPollTimer = null;
+        _qrDialogOpenForClientId = null;
+      }
+    });
+    showDialog(
+      context: context,
+      builder: (context) {
+        final payload = {
+          'clientId': clientId,
+          'roomId': roomId,
+          'name': name,
+          'exp': DateTime.now().toUtc().add(const Duration(minutes: 10)).toIso8601String(),
+        };
+        return AlertDialog(
+          title: const Text('Mon ticket'),
+          content: SizedBox(
+            width: 240,
+            height: 240,
+            child: QrImageView(
+              data: jsonEncode(payload),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Fermer'),
+            ),
+          ],
+        );
+      },
     );
   }
 }

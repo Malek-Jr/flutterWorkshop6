@@ -5,6 +5,7 @@
     <!-- Location permissions for geolocation -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.CAMERA" />
 
     <!-- Network state for connectivity monitoring -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />

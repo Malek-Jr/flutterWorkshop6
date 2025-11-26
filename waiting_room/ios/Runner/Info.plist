@@ -49,5 +49,7 @@
 	<string>This app needs access to your location to assign you to the nearest waiting room.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
 	<string>This app needs access to your location to assign you to the nearest waiting room.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>This app uses the camera to scan QR codes for check-in and check-out.</string>
 </dict>
 </plist>
